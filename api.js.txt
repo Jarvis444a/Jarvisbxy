@@ -1,0 +1,603 @@
+import { getStore } from "@netlify/blobs";
+import crypto from "node:crypto";
+
+const store = getStore({
+    name: "license-keys",
+    consistency: "strong"
+});
+
+const ADMIN_PASSWORD =
+    process.env.ADMIN_PASSWORD || "ADMIN123";
+
+const SESSION_SECRET =
+    process.env.SESSION_SECRET || "CHANGE_THIS_SECRET";
+
+
+function json(data, status = 200) {
+
+    return new Response(
+        JSON.stringify(data),
+        {
+            status,
+            headers: {
+                "Content-Type": "application/json"
+            }
+        }
+    );
+
+}
+
+
+function createToken() {
+
+    const payload = {
+
+        admin: true,
+
+        exp:
+            Date.now() +
+            12 * 60 * 60 * 1000,
+
+        random:
+            crypto
+                .randomBytes(16)
+                .toString("hex")
+
+    };
+
+
+    const body =
+        Buffer
+            .from(JSON.stringify(payload))
+            .toString("base64url");
+
+
+    const signature =
+        crypto
+            .createHmac(
+                "sha256",
+                SESSION_SECRET
+            )
+            .update(body)
+            .digest("base64url");
+
+
+    return body + "." + signature;
+
+}
+
+
+function verifyToken(token) {
+
+    try {
+
+        if (!token) {
+            return false;
+        }
+
+        const parts = token.split(".");
+
+        if (parts.length !== 2) {
+            return false;
+        }
+
+        const body = parts[0];
+
+        const signature = parts[1];
+
+        const expected =
+            crypto
+                .createHmac(
+                    "sha256",
+                    SESSION_SECRET
+                )
+                .update(body)
+                .digest("base64url");
+
+
+        if (signature !== expected) {
+            return false;
+        }
+
+
+        const payload =
+            JSON.parse(
+                Buffer
+                    .from(
+                        body,
+                        "base64url"
+                    )
+                    .toString()
+            );
+
+
+        if (payload.admin !== true) {
+            return false;
+        }
+
+
+        if (Date.now() >= payload.exp) {
+            return false;
+        }
+
+
+        return true;
+
+    } catch {
+
+        return false;
+
+    }
+
+}
+
+
+function generateLicenseKey() {
+
+    const part = () => {
+
+        return crypto
+            .randomBytes(3)
+            .toString("hex")
+            .toUpperCase();
+
+    };
+
+
+    return (
+        "KEY-" +
+        part() +
+        "-" +
+        part() +
+        "-" +
+        part()
+    );
+
+}
+
+
+export default async function (req) {
+
+    if (req.method !== "POST") {
+
+        return json(
+            {
+                success: false,
+                message: "Method not allowed"
+            },
+            405
+        );
+
+    }
+
+
+    let body;
+
+
+    try {
+
+        body = await req.json();
+
+    } catch {
+
+        return json(
+            {
+                success: false,
+                message: "Invalid JSON"
+            },
+            400
+        );
+
+    }
+
+
+    const action = body.action;
+
+
+    // ==============================
+    // ADMIN LOGIN
+    // ==============================
+
+    if (action === "admin-login") {
+
+        if (
+            body.password !==
+            ADMIN_PASSWORD
+        ) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "รหัส Admin ไม่ถูกต้อง"
+                },
+                401
+            );
+
+        }
+
+
+        return json({
+
+            success: true,
+
+            token: createToken()
+
+        });
+
+    }
+
+
+    // ==============================
+    // ADMIN AUTH
+    // ==============================
+
+    if (
+        [
+            "generate",
+            "list",
+            "delete"
+        ].includes(action)
+    ) {
+
+        if (
+            !verifyToken(body.token)
+        ) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "Admin Session ไม่ถูกต้อง"
+                },
+                401
+            );
+
+        }
+
+    }
+
+
+    // ==============================
+    // GENERATE KEY
+    // ==============================
+
+    if (action === "generate") {
+
+        const days =
+            Number(body.days);
+
+
+        const allowedDays = [
+            1,
+            2,
+            3,
+            7,
+            30
+        ];
+
+
+        if (
+            !allowedDays.includes(days)
+        ) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "จำนวนวันไม่ถูกต้อง"
+                },
+                400
+            );
+
+        }
+
+
+        let key;
+
+
+        do {
+
+            key =
+                generateLicenseKey();
+
+        } while (
+            await store.get(key)
+        );
+
+
+        const now =
+            Date.now();
+
+
+        const keyData = {
+
+            key: key,
+
+            days: days,
+
+            createdAt: now,
+
+            expireAt:
+                now +
+                days *
+                24 *
+                60 *
+                60 *
+                1000,
+
+            active: true
+
+        };
+
+
+        await store.setJSON(
+            key,
+            keyData
+        );
+
+
+        return json({
+
+            success: true,
+
+            key: keyData
+
+        });
+
+    }
+
+
+    // ==============================
+    // LIST KEYS
+    // ==============================
+
+    if (action === "list") {
+
+        const result =
+            await store.list();
+
+
+        const keys = [];
+
+
+        for (
+            const item
+            of result.blobs
+        ) {
+
+            const data =
+                await store.get(
+                    item.key,
+                    {
+                        type: "json",
+                        consistency: "strong"
+                    }
+                );
+
+
+            if (!data) {
+                continue;
+            }
+
+
+            if (
+                Date.now() >=
+                data.expireAt
+            ) {
+
+                data.active = false;
+
+
+                await store.setJSON(
+                    item.key,
+                    data
+                );
+
+            }
+
+
+            keys.push(data);
+
+        }
+
+
+        keys.sort(
+            (a, b) =>
+                b.createdAt -
+                a.createdAt
+        );
+
+
+        return json({
+
+            success: true,
+
+            keys: keys
+
+        });
+
+    }
+
+
+    // ==============================
+    // DELETE KEY
+    // ==============================
+
+    if (action === "delete") {
+
+        const key =
+            String(
+                body.key || ""
+            ).trim();
+
+
+        if (!key) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "ไม่พบ Key"
+                },
+                400
+            );
+
+        }
+
+
+        const existing =
+            await store.get(
+                key,
+                {
+                    type: "json",
+                    consistency: "strong"
+                }
+            );
+
+
+        if (!existing) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "ไม่พบ Key นี้"
+                },
+                404
+            );
+
+        }
+
+
+        await store.delete(key);
+
+
+        return json({
+
+            success: true,
+
+            message:
+                "ลบ Key สำเร็จ"
+
+        });
+
+    }
+
+
+    // ==============================
+    // USER LOGIN
+    // ==============================
+
+    if (action === "login") {
+
+        const key =
+            String(
+                body.key || ""
+            ).trim();
+
+
+        if (!key) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "กรุณาใส่ Key"
+                },
+                400
+            );
+
+        }
+
+
+        const data =
+            await store.get(
+                key,
+                {
+                    type: "json",
+                    consistency: "strong"
+                }
+            );
+
+
+        if (!data) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "Key ไม่ถูกต้อง"
+                },
+                401
+            );
+
+        }
+
+
+        if (data.active !== true) {
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "Key ถูกปิดใช้งาน"
+                },
+                401
+            );
+
+        }
+
+
+        if (
+            Date.now() >=
+            data.expireAt
+        ) {
+
+            data.active = false;
+
+
+            await store.setJSON(
+                key,
+                data
+            );
+
+
+            return json(
+                {
+                    success: false,
+                    message:
+                        "Key หมดอายุแล้ว"
+                },
+                401
+            );
+
+        }
+
+
+        return json({
+
+            success: true,
+
+            key: data.key,
+
+            days: data.days,
+
+            expireAt:
+                data.expireAt
+
+        });
+
+    }
+
+
+    return json(
+        {
+            success: false,
+            message:
+                "Unknown action"
+        },
+        400
+    );
+
+}

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KEY LOGIN</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}
+body{min-height:100vh;background:radial-gradient(circle at top,#300000,#070707 60%);color:white;display:flex;justify-content:center;align-items:center}
+.card{width:400px;max-width:92%;background:#111;border:1px solid #292929;border-radius:20px;padding:35px;box-shadow:0 0 50px rgba(255,0,0,.15)}
+.logo{text-align:center;font-size:30px;font-weight:bold;color:#ff2020}
+.subtitle{text-align:center;color:#777;margin-top:8px;margin-bottom:25px}
+input{width:100%;padding:15px;background:#080808;border:1px solid #333;border-radius:10px;color:white;outline:none}
+input:focus{border-color:#ff2020}
+button{width:100%;padding:15px;margin-top:15px;border:0;border-radius:10px;background:#e00000;color:white;font-weight:bold;cursor:pointer}
+button:hover{background:#ff2525}.admin{background:#222}.message{text-align:center;margin-top:15px;font-size:14px}.error{color:#ff4444}.success{color:#00e676}
+.result{margin-top:20px;padding:20px;background:#080808;border:1px solid #292929;border-radius:12px;text-align:center}.expire{color:#999;font-size:13px;margin-top:8px}.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+<div class="logo">KEY LOGIN</div>
+<div class="subtitle">License Authentication</div>
+<div id="loginBox">
+<input id="key" type="text" placeholder="KEY-XXXX-XXXX-XXXX" autocomplete="off">
+<button onclick="login()">LOGIN</button>
+<button class="admin" onclick="location.href='/admin.html'">ADMIN PANEL</button>
+<div id="message" class="message"></div>
+</div>
+<div id="successBox" class="hidden">
+<div class="result">
+<div class="success">LOGIN SUCCESS</div><br>
+<div id="showKey"></div>
+<div id="showExpire" class="expire"></div>
+</div>
+<button class="admin" onclick="logout()">LOGOUT</button>
+</div>
+</div>
+<script>
+async function login(){
+ const key=document.getElementById("key").value.trim();
+ const message=document.getElementById("message");
+ if(!key){message.className="message error";message.textContent="กรุณาใส่ Key";return;}
+ message.className="message";message.textContent="กำลังตรวจสอบ...";
+ try{
+  const response=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"login",key})});
+  const data=await response.json();
+  if(!data.success){message.className="message error";message.textContent=data.message;return;}
+  document.getElementById("loginBox").classList.add("hidden");
+  document.getElementById("successBox").classList.remove("hidden");
+  document.getElementById("showKey").textContent="KEY: "+data.key;
+  document.getElementById("showExpire").textContent="หมดอายุ: "+new Date(data.expireAt).toLocaleString("th-TH");
+ }catch(e){message.className="message error";message.textContent="ไม่สามารถเชื่อมต่อระบบได้";}
+}
+function logout(){document.getElementById("loginBox").classList.remove("hidden");document.getElementById("successBox").classList.add("hidden");document.getElementById("key").value="";}
+</script>
+</body>
+</html>

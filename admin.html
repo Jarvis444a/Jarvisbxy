@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ADMIN PANEL</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}
+body{min-height:100vh;background:radial-gradient(circle at top,#300000,#070707 60%);color:white;padding:30px}
+.container{max-width:900px;margin:auto}.card{background:#111;border:1px solid #292929;border-radius:18px;padding:25px;margin-bottom:20px;box-shadow:0 0 30px rgba(255,0,0,.08)}
+.title{color:#ff2020;font-size:28px;font-weight:bold;margin-bottom:8px}.subtitle{color:#777;margin-bottom:25px}
+input,select{width:100%;padding:14px;margin-top:10px;background:#080808;border:1px solid #333;border-radius:10px;color:white;outline:none}
+input:focus,select:focus{border-color:#ff2020}button{width:100%;padding:14px;margin-top:15px;border:0;border-radius:10px;background:#e00000;color:white;font-weight:bold;cursor:pointer}
+button:hover{background:#ff2525}.secondary{background:#222}.danger{background:#500000}.message{text-align:center;margin-top:15px;font-size:14px}.error{color:#ff4444}.success{color:#00e676}.hidden{display:none}
+.key-item{background:#080808;border:1px solid #292929;border-radius:12px;padding:18px;margin-top:12px}.key{color:#00e676;font-size:16px;font-weight:bold;word-break:break-all}.info{color:#999;font-size:13px;margin-top:7px}.active{color:#00e676}.expired{color:#ff4444}.generated{background:#080808;border:1px solid #333;padding:18px;border-radius:12px;margin-top:20px}
+</style>
+</head>
+<body>
+<div class="container">
+<div id="loginPanel" class="card">
+<div class="title">ADMIN PANEL</div><div class="subtitle">Administrator Login</div>
+<input id="password" type="password" placeholder="Admin Password">
+<button onclick="adminLogin()">LOGIN ADMIN</button>
+<button class="secondary" onclick="location.href='/'">BACK TO LOGIN</button>
+<div id="loginMessage" class="message"></div>
+</div>
+<div id="dashboard" class="hidden">
+<div class="card">
+<div class="title">ADMIN DASHBOARD</div><div class="subtitle">License Key Management</div>
+<label>อายุของ Key</label>
+<select id="days"><option value="1">1 วัน</option><option value="2">2 วัน</option><option value="3">3 วัน</option><option value="7">7 วัน</option><option value="30">30 วัน</option></select>
+<button onclick="generateKey()">+ GENERATE KEY</button>
+<div id="generated" class="generated hidden"></div>
+</div>
+<div class="card"><div class="title">ALL LICENSE KEYS</div><button class="secondary" onclick="loadKeys()">REFRESH</button><div id="keyList"></div></div>
+<div class="card"><button class="secondary" onclick="location.href='/'">BACK TO LOGIN</button><button class="danger" onclick="logoutAdmin()">LOGOUT</button></div>
+</div>
+</div>
+<script>
+let adminToken="";
+async function adminLogin(){
+ const password=document.getElementById("password").value.trim(),message=document.getElementById("loginMessage");
+ if(!password){message.className="message error";message.textContent="กรุณาใส่รหัส Admin";return;}
+ try{
+  const r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"admin-login",password})});
+  const d=await r.json();
+  if(!d.success){message.className="message error";message.textContent=d.message;return;}
+  adminToken=d.token;document.getElementById("loginPanel").classList.add("hidden");document.getElementById("dashboard").classList.remove("hidden");loadKeys();
+ }catch(e){message.className="message error";message.textContent="ไม่สามารถเชื่อมต่อระบบได้";}
+}
+async function generateKey(){
+ const days=Number(document.getElementById("days").value);
+ try{
+  const r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"generate",token:adminToken,days})});
+  const d=await r.json();if(!d.success){alert(d.message);return;}
+  const b=document.getElementById("generated");b.classList.remove("hidden");
+  b.innerHTML='<div class="success">GENERATE SUCCESS</div><br><div class="key">'+d.key.key+'</div><div class="info">อายุ '+d.key.days+' วัน</div><div class="info">หมดอายุ: '+new Date(d.key.expireAt).toLocaleString("th-TH")+'</div>';
+  loadKeys();
+ }catch(e){alert("ไม่สามารถสร้าง Key ได้");}
+}
+async function loadKeys(){
+ try{
+  const r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"list",token:adminToken})});
+  const d=await r.json();if(!d.success){alert(d.message);logoutAdmin();return;}
+  const list=document.getElementById("keyList");list.innerHTML="";
+  if(!d.keys.length){list.innerHTML='<div class="info" style="text-align:center;margin-top:20px">ยังไม่มี Key</div>';return;}
+  d.keys.forEach(item=>{
+   const expired=Date.now()>=item.expireAt,div=document.createElement("div");div.className="key-item";
+   div.innerHTML='<div class="key">'+item.key+'</div><div class="info">อายุ: '+item.days+' วัน</div><div class="info">สร้าง: '+new Date(item.createdAt).toLocaleString("th-TH")+'</div><div class="info">หมดอายุ: '+new Date(item.expireAt).toLocaleString("th-TH")+'</div><div class="info '+(expired?"expired":"active")+'">สถานะ: '+(expired?"หมดอายุ":"ใช้งานได้")+'</div><button class="danger" onclick="deleteKey(\''+item.key+'\')">DELETE KEY</button>';
+   list.appendChild(div);
+  });
+ }catch(e){alert("โหลดข้อมูลไม่สำเร็จ");}
+}
+async function deleteKey(key){
+ if(!confirm("ต้องการลบ Key นี้หรือไม่?"))return;
+ const r=await fetch("/api",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"delete",token:adminToken,key})});
+ const d=await r.json();if(!d.success){alert(d.message);return;}loadKeys();
+}
+function logoutAdmin(){adminToken="";location.reload();}
+</script>
+</body>
+</html>
